@@ -311,6 +311,7 @@
 #endif
 
 #if not defined(NRF24L01_INSTALLED) || defined MULTI_EU
+	#undef	RC28_NRF24L01_INO
 	#undef	ASSAN_NRF24L01_INO
 	#undef	BAYANG_NRF24L01_INO
 	#if not defined(NRF24L01_INSTALLED)

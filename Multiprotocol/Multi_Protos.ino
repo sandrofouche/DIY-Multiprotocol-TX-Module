@@ -73,6 +73,7 @@ const char STR_V911S[]		="V911S";
 const char STR_GD00X[]		="GD00x";
 const char STR_V761[]		="V761";
 const char STR_KF606[]		="KF606";
+const char STR_RC28[]		="RC28Zm";
 const char STR_REDPINE[]	="Redpine";
 const char STR_POTENSIC[]	="Potensi";
 const char STR_ZSX[]		="ZSX";
@@ -484,6 +485,9 @@ const mm_protocol_definition multi_protocols[] = {
 	#endif
 	#if defined(RLINK_CC2500_INO)
 		{PROTO_RLINK,      STR_RLINK,     STR_SUBTYPE_RLINK,     5, OPTION_RFTUNE,  0, 0, SW_CC2500, RLINK_init,      RLINK_callback      },
+	#endif
+	#if defined(RC28_NRF24L01_INO)
+		{PROTO_RC28,       STR_RC28,      NO_SUBTYPE,            0, OPTION_OPTION,  0, 0, SW_NRF,    RC28_init,       RC28_callback       },
 	#endif
 	#if defined(REALACC_NRF24L01_INO)
 		{PROTO_REALACC,    STR_REALACC,   STR_SUBTYPE_REALACC,   2, OPTION_NONE,    0, 0, SW_NRF,    REALACC_init,    REALACC_callback    },
