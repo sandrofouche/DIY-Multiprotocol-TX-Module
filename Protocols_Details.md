@@ -141,6 +141,7 @@ CFlie|AIR|38|CFlie||||||||NRF24L01|
 [Q303](Protocols_Details.md#Q303---31)||31|Q303|CX35|CX10D|CX10WD|||||NRF24L01|XN297
 [Q90C](Protocols_Details.md#Q90C---72)||72|Q90C*||||||||NRF24L01|XN297
 [RadioLink](Protocols_Details.md#RadioLink---74)||74|Surface|Air|DumboRC|RC4G|Dumbo_P||||CC2500|
+[RC28 Zoom](Protocols_Details.md#rc28-zoom---113)|SFC|113|||||||||NRF24L01|XN297
 [Realacc](Protocols_Details.md#Realacc---76)||76|R11|WLV8TX|||||||NRF24L01|
 [Redpine](Protocols_Details.md#Redpine---50)||50|FAST|SLOW|||||||NRF24L01|XN297
 [Scanner](Protocols_Details.md#Scanner---54)||54|||||||||CC2500|
@@ -2434,6 +2435,14 @@ CH1|CH2|CH3|CH4|CH5|CH6|CH7|CH8|CH9|CH10|CH11|CH12
 A|E|T|R|FLIP|LED|PICTURE|VIDEO|HEADLESS|RTH|XCAL|YCAL
 
 Model: JXD 509 is using Q282 with CH12=Start/Stop motors
+
+## RC28 Zoom - *113*
+
+Experimental support for the characterized Team Associated RC28 Zoom / RC28T Zoom receiver. The firmware uses the measured hop sequence (57, 31, 32, 44) and sends one control packet every 4,040 us. The protocol is opt-in through `RC28_NRF24L01_INO`.
+
+On EdgeTX select **RC28Zm**. With AETR module firmware, assign steering to CH1 and throttle to CH3. Option 0 selects the default receiver steering trim. Negative option values trim left and positive values trim right.
+
+For an explicit bind, start **Bind** with the car off, then immediately power on the car. Use a stable Receiver Number for this model. The driver learns the operational address during discovery. A solid receiver LED and steering response confirm control. The driver sends neutral during startup and waits to see centered throttle before enabling live inputs.
 
 ## Realacc - *76*
 

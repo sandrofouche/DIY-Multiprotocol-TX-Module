@@ -20,12 +20,18 @@ static const uint16_t RC28_BIND_TIMEOUT_MS = 10000;
 static const uint16_t RC28_COLLECT_US = 20000;
 static const uint16_t RC28_NEUTRAL_PACKETS = (1000000UL + RC28_PERIOD - 1) / RC28_PERIOD;
 static const uint8_t RC28_THROTTLE_DEADBAND = 8;
+static const uint8_t RC28_RAW_RX_SIZE = 32;
+static const uint16_t RC28_RADIO_OFF_US = 1000;
+static const uint16_t RC28_RADIO_START_US = 5000;
+static const uint16_t RC28_BIND_TX_START_US = 2200;
 
 static enum {
 	RC28_BIND_SHORT,
+	RC28_BIND_SEND_SHORT,
 	RC28_BIND_LONG,
 	RC28_BIND_RX,
 	RC28_BIND_POLL,
+	RC28_RESTART_TX,
 	RC28_CONTROL,
 	RC28_IDLE
 } rc28_phase;
@@ -43,22 +49,21 @@ static void RC28_send_discovery(uint8_t length)
 	XN297_WritePayload(request, length);
 }
 
-// Match the v1.6.1 raw capture: sync on the end of the XN297 preamble
-// and read 32 bytes starting at the scrambled address. XN297_SetRXAddr
-// would consume that address and XN297_ReadPayload expects one length.
 static void RC28_start_discovery_rx()
 {
+	// Match the v1.6.1 preamble capture so one FIFO read can contain
+	// a reply with any of the observed CRC boundaries.
 	uint8_t sync[] = { 0x55, 0x0F, 0x71 };
-	NRF_CE_off;
+	XN297_SetTxRxMode(TXRX_OFF);
 	NRF24L01_WriteRegisterMulti(NRF24L01_0A_RX_ADDR_P0, sync, sizeof(sync));
-	NRF24L01_WriteReg(NRF24L01_11_RX_PW_P0, 32);
+	NRF24L01_WriteReg(NRF24L01_11_RX_PW_P0, RC28_RAW_RX_SIZE);
 	XN297_SetTxRxMode(RX_EN);
 }
 
 static void RC28_check_response(uint8_t *frame)
 {
 	xn297_lfsr = XN297_SCRAMBLE_SEED;
-	for(uint8_t i = 0; i < 32; i++)
+	for(uint8_t i = 0; i < RC28_RAW_RX_SIZE; i++)
 		frame[i] ^= XN297_scramble_byte();
 
 	uint8_t length = 0;
@@ -113,7 +118,7 @@ static void RC28_drain_discovery_rx()
 	// RX_EMPTY (FIFO_STATUS bit 0) reflects the FIFO even if RX_DR is stale.
 	for(uint8_t i = 0; i < 3 && !(NRF24L01_ReadReg(NRF24L01_17_FIFO_STATUS) & _BV(0)); i++)
 	{
-		uint8_t frame[32];
+		uint8_t frame[RC28_RAW_RX_SIZE];
 		NRF24L01_ReadPayload(frame, sizeof(frame));
 		RC28_check_response(frame);
 	}
@@ -148,8 +153,24 @@ static uint16_t RC28_send_control()
 	return RC28_PERIOD;
 }
 
+static void RC28_enter_control()
+{
+	BIND_DONE;
+	rc28_phase = RC28_CONTROL;
+	SEND_MULTI_STATUS_on;
+}
+
 static uint16_t RC28_callback()
 {
+	if (rc28_phase == RC28_RESTART_TX)
+	{
+		// Discovery left the radio powered down. Keep its XN297
+		// configuration, load the learned address and allow TX to settle.
+		XN297_SetTXAddr(rc28_address, sizeof(rc28_address));
+		XN297_SetTxRxMode(TX_EN);
+		RC28_enter_control();
+		return RC28_RADIO_START_US;
+	}
 	if(rc28_phase == RC28_CONTROL)
 		return RC28_send_control();
 	if(rc28_phase == RC28_IDLE)
@@ -162,6 +183,7 @@ static uint16_t RC28_callback()
 	{
 		BIND_DONE;
 		XN297_SetTxRxMode(TXRX_OFF);
+		SEND_MULTI_STATUS_on;
 		rc28_phase = RC28_IDLE;
 		debugln("RC28 discovery ended without an address");
 		return RC28_RX_POLL;
@@ -177,17 +199,15 @@ static uint16_t RC28_callback()
 			{
 				BIND_DONE;
 				XN297_SetTxRxMode(TXRX_OFF);
+				SEND_MULTI_STATUS_on;
 				rc28_phase = RC28_IDLE;
 				debugln("RC28 conflicting discovery responses");
 				return RC28_RX_POLL;
 			}
 
-			NRF_CE_off;
-			XN297_SetTXAddr(rc28_address, sizeof(rc28_address));
-			XN297_SetTxRxMode(TX_EN);
-			BIND_DONE;
-			rc28_phase = RC28_CONTROL;
-			return RC28_send_control();
+			XN297_SetTxRxMode(TXRX_OFF);
+			rc28_phase = RC28_RESTART_TX;
+			return RC28_RADIO_OFF_US;
 		}
 		if(rc28_bind_wait_us)
 		{
@@ -201,9 +221,15 @@ static uint16_t RC28_callback()
 
 	if(rc28_phase == RC28_BIND_SHORT)
 	{
+		XN297_SetTxRxMode(TXRX_OFF);
 		XN297_RFChannel(RC28_BIND_CHANNEL);
 		XN297_SetTxRxMode(TX_EN);
 		XN297_SetPower();
+		rc28_phase = RC28_BIND_SEND_SHORT;
+		return RC28_BIND_TX_START_US;
+	}
+	if (rc28_phase == RC28_BIND_SEND_SHORT)
+	{
 		RC28_send_discovery(8);
 		rc28_phase = RC28_BIND_LONG;
 		return RC28_BIND_PAIR_GAP;
@@ -217,7 +243,9 @@ static uint16_t RC28_callback()
 
 	RC28_start_discovery_rx();
 	rc28_phase = RC28_BIND_POLL;
-	rc28_bind_wait_us = RC28_BIND_PERIOD - RC28_BIND_PAIR_GAP - RC28_TX_TO_RX - RC28_RX_POLL;
+	// Include the next TX warmup in the on-air interval between pairs.
+	rc28_bind_wait_us = RC28_BIND_PERIOD - RC28_BIND_PAIR_GAP - RC28_TX_TO_RX -
+	                    RC28_RX_POLL - RC28_BIND_TX_START_US;
 	return RC28_RX_POLL;
 }
 
@@ -234,8 +262,8 @@ static void RC28_init()
 	rc28_neutral_left = RC28_NEUTRAL_PACKETS;
 	rc28_phase = RC28_BIND_SHORT;
 
-	BIND_IN_PROGRESS;
 	XN297_Configure(XN297_CRCEN, XN297_SCRAMBLED, XN297_1M);
+	BIND_IN_PROGRESS;
 	XN297_SetTXAddr(RC28_BIND_ADDRESS, sizeof(RC28_BIND_ADDRESS));
 }
 
