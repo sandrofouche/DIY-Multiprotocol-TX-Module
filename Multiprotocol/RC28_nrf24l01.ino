@@ -41,6 +41,53 @@ static uint32_t rc28_bind_start_ms, rc28_bind_wait_us, rc28_first_response_us;
 static bool rc28_have_address, rc28_conflict, rc28_armed;
 static uint16_t rc28_neutral_left;
 
+static bool RC28_valid_address(const uint8_t *address)
+{
+	return (address[0] | address[1] | address[2]) != 0 &&
+	       (address[0] & address[1] & address[2]) != 0xFF;
+}
+
+#ifdef STM32_BOARD
+static const uint8_t RC28_PAIRING_VALID = 0xA5;
+static const uint8_t RC28_MODEL_ID_SIZE = 4;
+static const uint16_t RC28_ADDRESS_OFFSET = RC28_EEPROM_OFFSET + 1 + RC28_MODEL_ID_SIZE;
+
+static bool RC28_read_pairing(uint8_t *address)
+{
+	for(uint8_t i = 0; i < RC28_MODEL_ID_SIZE; i++)
+		if(eeprom_read_byte(RC28_EEPROM_OFFSET + 1 + i) != uint8_t(MProtocol_id >> (8 * i)))
+			return false;
+	for(uint8_t i = 0; i < sizeof(rc28_address); i++)
+		address[i] = eeprom_read_byte(RC28_ADDRESS_OFFSET + i);
+	return RC28_valid_address(address);
+}
+
+static void RC28_save_pairing()
+{
+	uint8_t stored_address[sizeof(rc28_address)];
+	const bool already_valid = eeprom_read_byte(RC28_EEPROM_OFFSET) == RC28_PAIRING_VALID;
+	if(already_valid && RC28_read_pairing(stored_address) &&
+	   memcmp(stored_address, rc28_address, sizeof(rc28_address)) == 0)
+		return;
+
+	// Commit the marker last so an interrupted write falls back to discovery.
+	if(already_valid)
+	{
+		eeprom_write_byte(RC28_EEPROM_OFFSET, 0);
+		if(eeprom_read_byte(RC28_EEPROM_OFFSET) != 0)
+			return;
+	}
+	for(uint8_t i = 0; i < RC28_MODEL_ID_SIZE; i++)
+		eeprom_write_byte(RC28_EEPROM_OFFSET + 1 + i, uint8_t(MProtocol_id >> (8 * i)));
+	for(uint8_t i = 0; i < sizeof(rc28_address); i++)
+		eeprom_write_byte(RC28_ADDRESS_OFFSET + i, rc28_address[i]);
+
+	if(RC28_read_pairing(stored_address) &&
+	   memcmp(stored_address, rc28_address, sizeof(rc28_address)) == 0)
+		eeprom_write_byte(RC28_EEPROM_OFFSET, RC28_PAIRING_VALID);
+}
+#endif
+
 static void RC28_send_discovery(uint8_t length)
 {
 	uint8_t request[11] = { 0x55 };
@@ -96,9 +143,7 @@ static void RC28_check_response(uint8_t *frame)
 		}
 		candidate[i] = bit_reverse(frame[7 + i]);
 	}
-	const uint8_t any = candidate[0] | candidate[1] | candidate[2];
-	const uint8_t all = candidate[0] & candidate[1] & candidate[2];
-	if(any == 0 || all == 0xFF ||
+	if(!RC28_valid_address(candidate) ||
 	   (rc28_have_address && memcmp(candidate, rc28_address, sizeof(candidate)) != 0))
 	{
 		rc28_conflict = true;
@@ -164,8 +209,8 @@ static uint16_t RC28_callback()
 {
 	if (rc28_phase == RC28_RESTART_TX)
 	{
-		// Discovery left the radio powered down. Keep its XN297
-		// configuration, load the learned address and allow TX to settle.
+		// Keep the XN297 configuration, load the operational address
+		// and allow TX to settle before the first control packet.
 		XN297_SetTXAddr(rc28_address, sizeof(rc28_address));
 		XN297_SetTxRxMode(TX_EN);
 		RC28_enter_control();
@@ -206,6 +251,11 @@ static uint16_t RC28_callback()
 			}
 
 			XN297_SetTxRxMode(TXRX_OFF);
+			#ifdef STM32_BOARD
+				RC28_save_pairing();
+				// Flash page transfers can outlast the scheduled callback.
+				OCR1A = TCNT1;
+			#endif
 			rc28_phase = RC28_RESTART_TX;
 			return RC28_RADIO_OFF_US;
 		}
@@ -263,6 +313,17 @@ static void RC28_init()
 	rc28_phase = RC28_BIND_SHORT;
 
 	XN297_Configure(XN297_CRCEN, XN297_SCRAMBLED, XN297_1M);
+	#ifdef STM32_BOARD
+		// MPM leaves bind pending on an explicit request. Always discover
+		// in that case, even when there is a saved address for this model.
+		if(IS_BIND_DONE && eeprom_read_byte(RC28_EEPROM_OFFSET) == RC28_PAIRING_VALID &&
+		   RC28_read_pairing(rc28_address))
+		{
+			XN297_SetTxRxMode(TXRX_OFF);
+			rc28_phase = RC28_RESTART_TX;
+			return;
+		}
+	#endif
 	BIND_IN_PROGRESS;
 	XN297_SetTXAddr(RC28_BIND_ADDRESS, sizeof(RC28_BIND_ADDRESS));
 }

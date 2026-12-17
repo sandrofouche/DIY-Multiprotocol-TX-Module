@@ -910,7 +910,7 @@ enum {
 #define XK2_EEPROM_OFFSET		1271	// RX ID checksum, 1 byte per model, end is 1271+64=1335
 #define JIABAILE_EEPROM_OFFSET	1335	// RX ID, 3 bytes per model, end is 1335+64*3=1527
 #define TFHSS_EEPROM_OFFSET		1527	// RX ID, 4 bytes per model, end is 1527+64*4=1783
-//#define CONFIG_EEPROM_OFFSET 	1783	// Current configuration of the multimodule
+#define RC28_EEPROM_OFFSET		1783	// STM32: one 8-byte Zoom pairing record (1783-1790)
 
 /* STM32 Flash Size */
 #ifndef DISABLE_FLASH_SIZE_CHECK
